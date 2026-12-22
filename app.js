@@ -1160,7 +1160,6 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     // warm the rest in reading order
     (async () => { for (let i = 1; i < N; i++) await loadSpread(i); })();
   }
-  window.__stardust = { go: (i) => go(i), get cur() { return cur; }, get busy() { return busy || loading; }, get T() { return T; }, get sparks() { return sp.n; }, get fw() { return fireworksOn; } };
   fxCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); location.reload(); });
   requestAnimationFrame(frame);
   boot();
