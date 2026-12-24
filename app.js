@@ -1,7 +1,8 @@
 /* Saba Mickey 75 — "Stardust Lake"
- * v3: every scene gets its own painted backdrop (soft-focus, parallax, Ken Burns,
- * light rays / water shimmer / rain), burned in with a glowing edge; the cover and
- * finale keep the ray-traced night sky + mirror lake.
+ * v4: every scene is a living 2.5D painted world: depth-relief parallax (gyro / mouse), depth of field,
+ * volumetric light scattering, drifting mist, reflective water with ripples, rain rings and caustics,
+ * twinkling skies, per-scene 3D particles (dust, fireflies, rain) and glossy-floor reflections.
+ * The cover and finale keep the ray-traced night sky + mirror lake.
  * Raw WebGL: ray-traced night sky + mirror lake (bg canvas), floating die-cut
  * illustrations that dissolve into / assemble from GPU stardust (fx canvas),
  * a synthesized music-box, and icon-only navigation. Only greeting text is shown.
@@ -39,19 +40,22 @@
     { pal: ['#11030b', '#4a0e26', '#9a1a40', '#e4a632', '#ffd484'], front: 0 }
   ].map((l) => ({ pal: l.pal.map(hex), front: l.front || 0 }));
   // painted backdrops (null = ray-traced night lake). fx: [waterShimmer, lightRays, rain, waterTopV]; ray: light source in image uv (v up)
+  // painted worlds (null = ray-traced night lake)
+  // fx: [mist, water, rain, caustics]  pp: [focus depth, waterline v, reflection mix, sky twinkle]
+  // l1/l2: light sources [u, v, strength, warmth] in image uv (v up); refl/shadow: standee reflection + contact shadow; mote: 1 dust, 2 fireflies, 3 rain
   const BGS = [null,
-    { bg: 'walk', fx: [0, 1.0, 0, 0], ray: [0.57, 0.51] },
-    { bg: 'bike', fx: [0, 0.55, 0, 0], ray: [0.5, 0.58] },
-    { bg: 'pool', fx: [1, 0.25, 0, 0.38], ray: [0.52, 0.55] },
-    { bg: 'phone', fx: [0, 0.45, 0, 0], ray: [0.63, 0.58] },
-    { bg: 'choco', fx: [0, 0.5, 0, 0], ray: [0.41, 0.74] },
-    { bg: 'conf', fx: [0, 0.6, 0, 0], ray: [0.53, 0.62] },
-    { bg: 'tech', fx: [0, 0.5, 0, 0], ray: [0.47, 0.54] },
-    { bg: 'watches', fx: [0, 0.55, 0, 0], ray: [0.78, 0.53] },
-    { bg: 'gallery', fx: [0, 0.35, 0, 0], ray: [0.68, 0.55] },
-    { bg: 'london', fx: [1, 0.3, 1, 0.34], ray: [0.59, 0.67] },
+    { bg: 'walk', fx: [0.5, 0, 0, 0], pp: [0.31, 0, 0, 0.6], l1: [0.576, 0.512, 0.5, 1], l2: [0, 0, 0, 0], refl: 0, shadow: 1, mote: 1 },
+    { bg: 'bike', fx: [0.7, 0, 0, 0], pp: [0.38, 0, 0, 0.6], l1: [0.5, 0.6, 0.95, 1], l2: [0, 0, 0, 0], refl: 0, shadow: 1, mote: 2 },
+    { bg: 'pool', fx: [0.25, 1, 0, 1], pp: [0.28, 0.385, 0.35, 1.0], l1: [0.547, 0.49, 0.35, 1], l2: [0.17, 0.63, 0.35, 1], refl: 0.7, shadow: 0.3, mote: 2 },
+    { bg: 'phone', fx: [0.15, 0, 0, 0], pp: [0.3, 0, 0, 0.8], l1: [0.635, 0.59, 0.65, 1], l2: [0.493, 0.72, 0.45, 0], refl: 0.25, shadow: 1, mote: 1 },
+    { bg: 'choco', fx: [0.15, 0, 0, 0], pp: [0.43, 0, 0, 0.8], l1: [0.405, 0.752, 0.75, 1], l2: [0.732, 0.727, 0.65, 1], refl: 0.25, shadow: 1, mote: 1 },
+    { bg: 'conf', fx: [0.3, 0, 0, 0], pp: [0.25, 0, 0, 0], l1: [0.635, 0.975, 0.4, 1], l2: [0.53, 0.61, 0.2, 1], refl: 0.3, shadow: 1, mote: 1 },
+    { bg: 'tech', fx: [0.15, 0, 0, 0], pp: [0.51, 0, 0, 0.8], l1: [0.478, 0.55, 0.85, 1], l2: [0.69, 0.71, 0.3, 0], refl: 0.2, shadow: 1, mote: 1 },
+    { bg: 'watches', fx: [0.15, 0, 0, 0], pp: [0.22, 0, 0, 0], l1: [0.772, 0.49, 0.95, 1], l2: [0.3, 0.765, 0.2, 1], refl: 0.25, shadow: 1, mote: 1 },
+    { bg: 'gallery', fx: [0.2, 0, 0, 0], pp: [0.37, 0, 0, 0], l1: [0.703, 0.57, 0.65, 1], l2: [0.225, 0.815, 0.45, 1], refl: 0.45, shadow: 0.6, mote: 1 },
+    { bg: 'london', fx: [0.6, 1, 1, 0], pp: [0.2, 0.326, 0.55, 0.3], l1: [0.581, 0.668, 0.55, 1], l2: [0.732, 0.414, 0.6, 1], refl: 0.6, shadow: 0.4, mote: 3 },
     null];
-  LOOK.forEach((l, i) => { const b = BGS[i]; l.bg = b ? b.bg : null; l.fx = b ? b.fx : [0, 0, 0, 0]; l.ray = b ? b.ray : [0.5, 0.5]; });
+  LOOK.forEach((l, i) => { l.w = BGS[i]; l.bg = BGS[i] ? BGS[i].bg : null; });
 
   // ---------------------------------------------------------------- DOM
   const bgCanvas = $('bg'), fxCanvas = $('fx'), linesEl = $('lines'), storyEl = $('story');
@@ -291,7 +295,8 @@ void main(){ v_far = u_invVP * vec4(a_pos, 1.0, 1.0); gl_Position = vec4(a_pos, 
 varying vec4 v_far;
 uniform vec3 u_cam; uniform float u_time; uniform float u_pxr;
 uniform vec3 u_top, u_hor, u_n1, u_n2, u_glow, u_moon; uniform float u_flash; uniform vec3 u_flashCol; uniform vec3 u_flashDir;
-uniform sampler2D u_texA, u_texB; uniform float u_procA, u_procB, u_k, u_asp; uniform vec2 u_res, u_par, u_rayA, u_rayB; uniform vec4 u_fxA, u_fxB; uniform vec3 u_edge;
+uniform sampler2D u_texA, u_texB, u_auxA, u_auxB; uniform float u_procA, u_procB, u_k, u_asp; uniform vec2 u_res, u_par;
+uniform vec4 u_fxA, u_fxB, u_ppA, u_ppB, u_l1A, u_l1B, u_l2A, u_l2B; uniform vec3 u_edge;
 float fbm(vec2 p){ float s = 0.0, a = 0.5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6); for (int i = 0; i < 4; i++){ s += a*vn(p); p = m*p; a *= 0.5; } return s; }
 vec3 sky(vec3 d, float starAmt){
   float el = d.y; float az = atan(d.x, -d.z);
@@ -358,26 +363,102 @@ vec3 lake(vec3 dir){
   }
   return col;
 }
-// painted storybook backdrop: cover-fit, parallax + slow Ken Burns drift, soft focus, bloom, grade, effects
-vec3 painted(sampler2D tex, vec2 su, vec4 fx, vec2 rayP, float seed){
+// ---- living painted world
+float caustic(vec2 p){
+  vec2 i = p; float c = 1.0; float inten = 0.005;
+  for (int n = 0; n < 4; n++){
+    float t = u_time*0.32*(1.0 - (3.5/float(n + 1)));
+    i = p + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
+    c += 1.0/length(vec2(p.x/(sin(i.x + t)/inten), p.y/(cos(i.y + t)/inten)));
+  }
+  c /= 4.0; c = 1.17 - pow(c, 1.4); return pow(abs(c), 8.0);
+}
+// volumetric light scattering: march toward the light, gathering the bright parts of the painting
+vec3 shafts(sampler2D tex, vec2 uv, vec4 L, float seed){
+  if (L.z <= 0.0) return vec3(0.0);
+  vec2 dl = uv - L.xy;
+  // no per-pixel jitter here: it breaks the texture derivatives and the GPU then picks a tiny mip (blocky mosaic)
+  vec2 st = dl * (0.9 / 18.0);
+  vec2 p = uv;
+  float w = 1.0; vec3 acc = vec3(0.0);
+  for (int i = 0; i < 18; i++){
+    p -= st;
+    vec3 s = texture2D(tex, p, 3.5).rgb;
+    float near = exp(-length(p - L.xy)*4.5);
+    acc += s * smoothstep(0.6, 0.97, dot(s, vec3(0.299, 0.587, 0.114))) * near * w;
+    w *= 0.93;
+  }
+  acc /= 18.0;
+  float an = atan(dl.y, dl.x);
+  float flick = 0.72 + 0.28*vn(vec2(an*8.0, u_time*0.18 + seed)) * (0.8 + 0.2*sin(u_time*0.9 + seed));
+  float core = exp(-length(dl*vec2(u_asp < 1.0 ? 1.0 : 1.0, 1.0))*10.0);
+  vec3 tint = mix(vec3(0.85, 0.92, 1.1), vec3(1.1, 0.92, 0.7), L.w);
+  return (acc*3.6*flick + core*0.16*tint) * L.z * tint;
+}
+vec3 painted(sampler2D tex, sampler2D aux, vec2 su, vec4 fx, vec4 pp, vec4 l1, vec4 l2, float seed){
   vec2 s = u_asp < 1.0 ? vec2(u_asp, 1.0) : vec2(1.0, 1.0 / u_asp);
-  float zoom = 1.13 + 0.025*sin(u_time*0.05 + seed);
-  vec2 drift = vec2(sin(u_time*0.041 + seed), cos(u_time*0.033 + seed*1.7)) * 0.011;
-  vec2 uv = 0.5 + (su - 0.5) * s / zoom + u_par + drift;
-  float wm = fx.x * smoothstep(fx.w, fx.w - 0.05, uv.y);
-  uv.x += wm * (sin(uv.y*170.0 + u_time*1.7)*0.0022 + sin(uv.y*60.0 - u_time*1.1)*0.0028);
-  uv.y += wm * sin(uv.x*80.0 + u_time*1.2)*0.0012;
-  vec3 c = texture2D(tex, uv, 0.2).rgb * 0.36;
-  for (int i = 0; i < 8; i++){ float a = float(i)*0.785398 + 0.39; c += texture2D(tex, uv + vec2(cos(a), sin(a))*0.0028, 0.7).rgb * 0.08; }
-  vec3 bl = texture2D(tex, uv, 5.5).rgb;
-  c += bl*bl*0.14;
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(l), c, 0.92) * 0.7;
-  c += wm * vec3(1.0, 0.9, 0.7) * 0.10 * pow(vn(vec2(uv.x*40.0, uv.y*160.0 - u_time*0.6)), 6.0) * 3.0;
+  float zoom = 1.15 + 0.02*sin(u_time*0.05 + seed);
+  vec2 drift = vec2(sin(u_time*0.041 + seed), cos(u_time*0.033 + seed*1.7)) * 0.007;
+  vec2 uv0 = 0.5 + (su - 0.5) * s / zoom + drift;
+  float focus = pp.x;
+  // depth-relief parallax: fixed-point iterations on a smoothed depth map
+  vec2 uv = uv0;
+  for (int i = 0; i < 4; i++){ float dd = texture2D(aux, uv, 1.5).r; uv = uv0 + u_par * (focus - dd); }
+  vec4 ax = texture2D(aux, uv, 0.3);
+  float d = ax.r;
+  float wm = fx.y * ax.g;
+  // water surface: animated ripple normal (+ rain rings)
+  vec2 rn = vec2(0.0);
   if (fx.y > 0.0){
-    vec2 d = (uv - rayP) * vec2(1.0, 1.0); float rr = length(d); float an = atan(d.y, d.x);
-    float shafts = 0.45 + 0.55*vn(vec2(an*9.0, u_time*0.12 + seed)) * vn(vec2(an*23.0 - u_time*0.05, 3.0));
-    c += mix(u_glow, vec3(1.0, 0.88, 0.66), 0.55) * fx.y * (exp(-rr*3.4)*shafts*0.2 + exp(-rr*14.0)*0.1*(0.85 + 0.15*sin(u_time*1.3 + seed)));
+    vec2 wp = uv * vec2(1.0, 3.4);
+    vec2 o1 = vec2(u_time*0.30, u_time*0.80), o2 = vec2(u_time*0.55, u_time*1.30);
+    float e = 0.004;
+    float w0 = vn(wp*26.0 + o1) + 0.5*vn(wp*58.0 - o2);
+    float wx = vn((wp + vec2(e, 0.0))*26.0 + o1) + 0.5*vn((wp + vec2(e, 0.0))*58.0 - o2);
+    float wy = vn((wp + vec2(0.0, e))*26.0 + o1) + 0.5*vn((wp + vec2(0.0, e))*58.0 - o2);
+    rn = vec2(wx - w0, wy - w0) / e * 0.0008;
+    if (fx.z > 0.0){
+      vec2 g = uv * vec2(30.0, 75.0); vec2 id = floor(g); vec2 f = fract(g) - 0.5;
+      float h = h21(id); float ph = fract(u_time*0.8 + h*7.0); float r = length(f);
+      float ring = exp(-pow((r - ph*0.48)/0.06, 2.0)) * (1.0 - ph) * step(0.45, h);
+      rn += f / (r + 1e-3) * ring * 0.006 * fx.z;
+    }
+  }
+  vec2 suv = uv + rn * wm;
+  // depth of field around the standees' plane
+  float coc = smoothstep(0.1, 0.6, abs(d - focus));
+  float bias = 0.25 + coc*2.0;
+  float rad = 0.0007 + coc*0.0042;
+  vec3 c = texture2D(tex, suv, bias).rgb * 0.28;
+  for (int i = 0; i < 6; i++){ float a = float(i)*1.0472 + 0.5; c += texture2D(tex, suv + vec2(cos(a), sin(a))*rad, bias).rgb * 0.12; }
+  // mirror reflection on water
+  if (fx.y > 0.0){
+    vec2 ruv = vec2(suv.x + rn.x*7.0, clamp(2.0*pp.y - suv.y + rn.y*16.0, 0.0, 1.0));
+    vec3 rc = texture2D(tex, ruv, 1.4).rgb;
+    c = mix(c, rc*0.9 + c*0.25, pp.z * wm);
+    float rl = dot(rc, vec3(0.333));
+    c += wm * vec3(1.0, 0.92, 0.75) * rl*rl*rl * 5.0 * pow(vn(vec2(suv.x*150.0, suv.y*460.0) + u_time*vec2(0.25, 1.2)), 6.0);
+    if (fx.w > 0.0) c += vec3(0.55, 1.0, 0.95) * caustic(suv*vec2(9.0, 21.0) - 250.0) * 0.3 * wm * fx.w;
+  }
+  // twinkling stars in the far sky
+  if (pp.w > 0.0){
+    float sky = smoothstep(0.07, 0.0, d) * step(0.42, uv.y);
+    vec2 sp = uv * 120.0; vec2 id = floor(sp); vec2 f = fract(sp) - 0.5; float h = h21(id + seed);
+    float st = step(0.94, h) * smoothstep(0.2, 0.0, length(f)) * pow(0.5 + 0.5*sin(u_time*(0.8 + h*4.0) + h*50.0), 2.0);
+    c += vec3(0.92, 0.95, 1.0) * st * sky * pp.w;
+  }
+  // relight: deepen the ambient, keep the lights, bloom them
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c *= 0.64 + 0.5*smoothstep(0.35, 0.95, l);
+  vec3 b3 = texture2D(tex, suv, 3.0).rgb, b5 = texture2D(tex, suv, 5.5).rgb;
+  c += max(b3 - 0.62, 0.0) * 0.8 + b5*b5*0.12;
+  c += shafts(tex, uv, l1, seed) + shafts(tex, uv, l2, seed + 3.7);
+  // drifting mist, thicker in the distance
+  if (fx.x > 0.0){
+    float m = fbm(uv*vec2(2.6, 6.5) + vec2(u_time*0.018, u_time*0.004));
+    float m2 = fbm(uv*vec2(5.0, 11.0) - vec2(u_time*0.03, 0.0));
+    float band = (1.0 - d*0.85) * smoothstep(0.0, 0.5, 1.0 - abs(uv.y - 0.44)*2.6);
+    c += mix(u_glow, vec3(0.78, 0.84, 1.0), 0.45) * smoothstep(0.3, 0.9, m*0.7 + m2*0.4) * band * 0.24 * fx.x;
   }
   if (fx.z > 0.0){
     vec2 q = vec2(su.x*u_asp*70.0 + su.y*5.0, su.y*4.0 + u_time*3.6);
@@ -385,19 +466,21 @@ vec3 painted(sampler2D tex, vec2 su, vec4 fx, vec2 rayP, float seed){
     float y = fract(q.y + off);
     float on = step(0.72, h21(vec2(cl, floor(q.y + off))));
     float wdt = 1.0 - smoothstep(0.0, 0.16, abs(fract(q.x) - 0.5));
-    c += vec3(0.75, 0.82, 0.95) * on * wdt * smoothstep(0.0, 0.6, y) * smoothstep(1.0, 0.75, y) * 0.10 * fx.z;
+    c += vec3(0.75, 0.82, 0.95) * on * wdt * smoothstep(0.0, 0.6, y) * smoothstep(1.0, 0.75, y) * 0.09 * fx.z;
   }
-  vec2 vd = (su - 0.5) * vec2(1.0, 1.15);
-  c *= 1.0 - 0.55*smoothstep(0.25, 0.85, length(vd));
+  vec2 vd = (su - 0.5) * vec2(1.0, 1.1);
+  c *= 1.0 - 0.6*smoothstep(0.3, 0.9, length(vd));
+  // filmic shoulder: keep highlights glowing instead of clipping to flat white
+  c = mix(c, 0.72 + 0.3*(1.0 - exp(-(c - 0.72)*3.3)), step(0.72, c));
   return c;
 }
 void main(){
   vec3 dir = normalize(v_far.xyz / v_far.w - u_cam);
   vec2 su = gl_FragCoord.xy / u_res;
-  vec3 cb = u_procB > 0.5 ? lake(dir) : painted(u_texB, su, u_fxB, u_rayB, 2.3);
+  vec3 cb = u_procB > 0.5 ? lake(dir) : painted(u_texB, u_auxB, su, u_fxB, u_ppB, u_l1B, u_l2B, 2.3);
   vec3 col = cb;
   if (u_k < 0.999){
-    vec3 ca = u_procA > 0.5 ? (u_procB > 0.5 ? cb : lake(dir)) : painted(u_texA, su, u_fxA, u_rayA, 5.1);
+    vec3 ca = u_procA > 0.5 ? (u_procB > 0.5 ? cb : lake(dir)) : painted(u_texA, u_auxA, su, u_fxA, u_ppA, u_l1A, u_l2A, 5.1);
     float m = maskOut(su);
     float thr = mix(-0.14, 1.14, u_k);
     float bm = 1.0 - smoothstep(thr - 0.035, thr + 0.035, m);
@@ -411,11 +494,12 @@ void main(){
 }`;
 
   // ---------- standee (die-cut illustration) with dissolve + rim glow
-  const ST_VS = `attribute vec2 a_pos; uniform mat4 u_vp, u_model; uniform float u_pad, u_reflect, u_reflA; varying vec2 v_uv; varying float v_ra;
+  const ST_VS = `attribute vec2 a_pos; uniform mat4 u_vp, u_model; uniform float u_pad, u_reflect, u_amt; varying vec2 v_uv; varying float v_ra;
 void main(){ vec2 uv = mix(vec2(-u_pad), vec2(1.0 + u_pad), a_pos);
   vec4 w = u_model * vec4(uv.x - 0.5, 1.0 - uv.y, 0.0, 1.0);
-  if (u_reflect > 0.5){ float base = u_model[3].y; float ys = base - (w.y - base)*0.09 - 0.004; w.y = mix(ys, -w.y, u_reflA); }
-  v_uv = uv; v_ra = u_reflA; gl_Position = u_vp * w; }`;
+  if (u_reflect > 1.5){ float base = u_model[3].y; w.y = base - (w.y - base)*0.09 - 0.004; }
+  else if (u_reflect > 0.5){ w.y = -w.y; }
+  v_uv = uv; v_ra = u_amt; gl_Position = u_vp * w; }`;
   const ST_FS = PREC(gl) + NOISE + `
 varying vec2 v_uv; varying float v_ra;
 uniform sampler2D u_tex; uniform float u_t, u_mode, u_d0, u_spread, u_travel, u_time, u_reflect, u_glow, u_phase, u_asp;
@@ -423,7 +507,7 @@ uniform vec3 u_gold;
 float A(vec2 uv){ vec2 b = step(vec2(0.0), uv) * step(uv, vec2(1.0)); return texture2D(u_tex, uv, 1.5).a * b.x * b.y; }
 void main(){
   vec2 uv = v_uv;
-  if (u_reflect > 0.5){ uv.x += (sin(uv.y*58.0 - u_time*2.3)*0.0035 + sin(uv.y*21.0 + u_time*1.4)*0.0045) * v_ra; }
+  if (u_reflect > 0.5 && u_reflect < 1.5){ uv.x += sin(uv.y*58.0 - u_time*2.3)*0.0035 + sin(uv.y*21.0 + u_time*1.4)*0.0045; }
   vec2 b = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   vec4 c = texture2D(u_tex, uv) * b.x * b.y;
   vec2 cu = clamp(uv, 0.0, 1.0);
@@ -450,10 +534,11 @@ void main(){
   col += c.a * u_gold * band * 1.5;
   float ga = u_glow * (0.62 + 0.38*sin(u_time*1.2 + u_phase*6.28));
   vec4 o = vec4(col*vis, c.a*vis) + vec4(u_gold * outer * ga * max(vis, band), 0.0);
-  if (u_reflect > 0.5){
-    float f = pow(clamp(uv.y, 0.0, 1.0), 2.6) * 0.40; vec4 rf = o * f; rf.rgb *= vec3(0.72, 0.84, 1.0);
-    float sa = clamp(0.45*c.a + 0.9*g, 0.0, 1.0) * vis * pow(clamp(uv.y, 0.0, 1.0), 3.0) * 0.55;
-    o = mix(vec4(0.0, 0.0, 0.0, sa), rf, v_ra);
+  if (u_reflect > 1.5){
+    float sa = clamp(0.45*c.a + 0.9*g, 0.0, 1.0) * vis * pow(clamp(uv.y, 0.0, 1.0), 3.0) * 0.6;
+    o = vec4(0.0, 0.0, 0.0, sa) * v_ra;
+  } else if (u_reflect > 0.5){
+    float f = pow(clamp(uv.y, 0.0, 1.0), 2.6) * 0.40; o *= f * v_ra; o.rgb *= vec3(0.72, 0.84, 1.0);
   }
   gl_FragColor = o;
 }`;
@@ -512,19 +597,46 @@ void main(){ vec3 p = a_pos; float k = 1.0; if (u_reflect > 0.5){ p.y = -p.y; k 
   vec4 cp = u_vp * vec4(p, 1.0); gl_Position = cp;
   if (a_pos.z < u_zr.x || a_pos.z >= u_zr.y) gl_Position = vec4(3.0, 3.0, 3.0, 1.0); gl_PointSize = clamp(a_size * u_ps / cp.w, 1.0, 64.0); v_col = a_col * k; }`;
   const SP_FS = 'precision mediump float;\nvarying vec4 v_col;\nvoid main(){ vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d)*4.0; if (r2 > 1.0) discard; float f = exp(-r2*4.0) + 0.5*exp(-r2*40.0); gl_FragColor = vec4(v_col.rgb * v_col.a * f, 0.0); }';
-  const MO_VS = `attribute vec4 a_rnd; uniform mat4 u_vp; uniform float u_ps, u_time; uniform vec3 u_gold; varying vec4 v_col;
+  const MO_VS = `attribute vec4 a_rnd; uniform mat4 u_vp; uniform float u_ps, u_time, u_style, u_amt; uniform vec2 u_zr; uniform vec3 u_gold; varying vec4 v_col; varying float v_rain;
 void main(){
-  float y = mod(a_rnd.y*3.4 + u_time*0.035*(0.4 + a_rnd.z), 3.4) - 0.25;
-  float x = (a_rnd.x - 0.5)*7.0 + sin(u_time*0.2 + a_rnd.w*20.0)*0.25;
-  float z = -5.5 + a_rnd.w*8.0 + cos(u_time*0.17 + a_rnd.x*20.0)*0.2;
+  float x, y, z, a = 1.0; vec3 col = mix(u_gold, vec3(1.0, 0.95, 0.85), a_rnd.z*0.5);
+  v_rain = 0.0;
+  if (u_style < 0.5){
+    y = mod(a_rnd.y*3.4 + u_time*0.035*(0.4 + a_rnd.z), 3.4) - 0.25;
+    x = (a_rnd.x - 0.5)*7.0 + sin(u_time*0.2 + a_rnd.w*20.0)*0.25;
+    z = -5.5 + a_rnd.w*8.0 + cos(u_time*0.17 + a_rnd.x*20.0)*0.2;
+  } else if (u_style < 1.5){
+    float t = u_time*0.05;
+    x = (a_rnd.x - 0.5)*6.0 + sin(t*1.3 + a_rnd.w*30.0)*0.35 + sin(t*3.1 + a_rnd.y*11.0)*0.12;
+    y = a_rnd.y*3.0 - 0.1 + sin(t*1.1 + a_rnd.x*25.0)*0.3 + sin(t*2.7 + a_rnd.z*9.0)*0.1;
+    z = -4.5 + a_rnd.w*6.5;
+    a = 0.85;
+  } else if (u_style < 2.5){
+    float t = u_time*0.22;
+    x = (a_rnd.x - 0.5)*6.0 + sin(t*1.7 + a_rnd.w*30.0)*0.5 + sin(t*0.6 + a_rnd.y*7.0)*0.4;
+    y = 0.05 + a_rnd.y*a_rnd.y*1.9 + sin(t*1.3 + a_rnd.x*25.0)*0.25;
+    z = -4.5 + a_rnd.w*6.0 + cos(t*0.9 + a_rnd.z*13.0)*0.4;
+    a = pow(0.5 + 0.5*sin(u_time*(0.8 + a_rnd.z*1.5) + a_rnd.x*60.0), 3.0) * 1.7 * step(0.35, a_rnd.z);
+    col = mix(vec3(1.0, 0.85, 0.35), vec3(0.75, 1.0, 0.45), a_rnd.w);
+  } else {
+    float sp = 2.6 + a_rnd.z*1.2;
+    y = 3.2 - mod(a_rnd.y*3.6 + u_time*sp, 3.6);
+    x = (a_rnd.x - 0.5)*6.0 + y*0.12;
+    z = -3.5 + a_rnd.w*5.5;
+    a = 0.6; col = vec3(0.8, 0.87, 1.0); v_rain = 1.0;
+  }
   vec4 cp = u_vp * vec4(x, y, z, 1.0); gl_Position = cp;
+  if (z < u_zr.x || z >= u_zr.y) gl_Position = vec4(3.0, 3.0, 3.0, 1.0);
   float near = smoothstep(4.0, 1.0, cp.w);
   float s = mix(0.018, 0.09, near) * (0.6 + a_rnd.z);
+  if (u_style > 1.5 && u_style < 2.5) s *= 1.7;
+  if (u_style > 2.5) s = mix(0.06, 0.18, near);
   gl_PointSize = clamp(s * u_ps / cp.w, 1.0, 70.0);
   float tw = 0.5 + 0.5*sin(u_time*(1.0 + a_rnd.z*2.5) + a_rnd.x*50.0);
   float edge = smoothstep(-0.25, 0.1, y) * smoothstep(3.15, 2.6, y);
-  v_col = vec4(mix(u_gold, vec3(1.0, 0.95, 0.85), a_rnd.z*0.5), (0.25 + 0.55*tw) * edge * mix(1.0, 0.22, near));
+  v_col = vec4(col, (u_style > 1.5 ? a : (0.25 + 0.55*tw) * a) * edge * mix(1.0, 0.22, near) * u_amt);
 }`;
+  const MO_FS = 'precision mediump float;\nvarying vec4 v_col; varying float v_rain;\nvoid main(){ vec2 d = gl_PointCoord - 0.5; float f; if (v_rain > 0.5){ f = exp(-abs(d.x + d.y*0.12)*38.0) * smoothstep(0.5, 0.05, abs(d.y)); } else { float r2 = dot(d, d)*4.0; if (r2 > 1.0) discard; f = exp(-r2*4.0) + 0.5*exp(-r2*40.0); } gl_FragColor = vec4(v_col.rgb * v_col.a * f, 0.0); }';
 
   const STAR_VS = `attribute vec4 a_s; uniform mat4 u_vp; uniform vec3 u_eye; uniform float u_time, u_dpr, u_night; varying vec4 v_col; varying float v_flare;
 void main(){
@@ -558,7 +670,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     PS = prog(gl, ST_VS, ST_FS);
     PP = prog(gl, PT_VS, PT_FS);
     PK = prog(gl, SP_VS, SP_FS);
-    PM = prog(gl, MO_VS, SP_FS);
+    PM = prog(gl, MO_VS, MO_FS);
     PSTAR = prog(gl, STAR_VS, STAR_FS);
     PMOON = prog(gl, MOON_VS, MOON_FS);
   } catch (e) { console.error(e); startFlatFallback(); return; }
@@ -581,38 +693,36 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     bgl.texImage2D(bgl.TEXTURE_2D, 0, bgl.RGBA, 1, 1, 0, bgl.RGBA, bgl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
     return t;
   })();
+  function bgTex(im) {
+    const t = bgl.createTexture(); bgl.bindTexture(bgl.TEXTURE_2D, t);
+    bgl.pixelStorei(bgl.UNPACK_FLIP_Y_WEBGL, true);
+    bgl.texImage2D(bgl.TEXTURE_2D, 0, bgl.RGBA, bgl.RGBA, bgl.UNSIGNED_BYTE, im);
+    bgl.pixelStorei(bgl.UNPACK_FLIP_Y_WEBGL, false);
+    bgl.generateMipmap(bgl.TEXTURE_2D);
+    bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_MIN_FILTER, bgl.LINEAR_MIPMAP_LINEAR);
+    bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_MAG_FILTER, bgl.LINEAR);
+    bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_WRAP_S, bgl.CLAMP_TO_EDGE);
+    bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_WRAP_T, bgl.CLAMP_TO_EDGE);
+    return t;
+  }
+  const loadPic = (src) => new Promise((res) => { const im = new Image(); im.decoding = 'async'; im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
   function loadBg(i) {
     const key = LOOK[i].bg;
     if (!key) return Promise.resolve(null);
     if (BGT[key]) return BGT[key].p;
-    const rec = { tex: null };
-    rec.p = new Promise((res) => {
-      const im = new Image(); im.decoding = 'async';
-      im.onload = () => {
-        try {
-          const t = bgl.createTexture(); bgl.bindTexture(bgl.TEXTURE_2D, t);
-          bgl.pixelStorei(bgl.UNPACK_FLIP_Y_WEBGL, true);
-          bgl.texImage2D(bgl.TEXTURE_2D, 0, bgl.RGBA, bgl.RGBA, bgl.UNSIGNED_BYTE, im);
-          bgl.pixelStorei(bgl.UNPACK_FLIP_Y_WEBGL, false);
-          bgl.generateMipmap(bgl.TEXTURE_2D);
-          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_MIN_FILTER, bgl.LINEAR_MIPMAP_LINEAR);
-          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_MAG_FILTER, bgl.LINEAR);
-          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_WRAP_S, bgl.CLAMP_TO_EDGE);
-          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_WRAP_T, bgl.CLAMP_TO_EDGE);
-          rec.tex = t;
-        } catch (e) { rec.tex = null; }
-        res(rec);
-      };
-      im.onerror = () => res(rec);
-      im.src = 'bg/' + key + '.webp';
+    const rec = { tex: null, aux: null };
+    rec.p = Promise.all([loadPic('bg/' + key + '.webp'), loadPic('bg/' + key + '_d.webp')]).then(([a, b]) => {
+      try { if (a && b) { rec.tex = bgTex(a); rec.aux = bgTex(b); } } catch (e) { rec.tex = rec.aux = null; }
+      return rec;
     });
     BGT[key] = rec;
     return rec.p;
   }
+  const Z4 = [0, 0, 0, 0];
   function layerFor(i) {
-    const l = LOOK[i], r = l.bg && BGT[l.bg];
-    if (r && r.tex) return { proc: 0, tex: r.tex, fx: l.fx, ray: l.ray, refl: 0, night: 0 };
-    return { proc: 1, tex: null, fx: [0, 0, 0, 0], ray: [0.5, 0.5], refl: 1, night: 1 };
+    const l = LOOK[i], r = l.bg && BGT[l.bg], w = l.w;
+    if (r && r.tex && r.aux) return { proc: 0, tex: r.tex, aux: r.aux, fx: w.fx, pp: w.pp, l1: w.l1, l2: w.l2, refl: w.refl, night: 0, shadow: w.shadow, mote: w.mote };
+    return { proc: 1, tex: null, aux: null, fx: Z4, pp: Z4, l1: Z4, l2: Z4, refl: 1, night: 1, shadow: 0, mote: 0 };
   }
 
   function texFor(rec) {
@@ -719,7 +829,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   })();
 
   // ambient motes
-  const MOTES = lowEnd ? 160 : 260;
+  const MOTES = lowEnd ? 260 : 420;
   const moBuf = (() => { const a = new Float32Array(MOTES * 4); for (let i = 0; i < a.length; i++) a[i] = Math.random(); return quadBuf(gl, a); })();
 
   // ---------------------------------------------------------------- state
@@ -727,7 +837,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   let tc = 0, T = 0, last = 0;
   let fitFrom = null, fitTo = null, fitT0 = 0, fitNow = [1, 0, 0, 0.12];
   let palFrom = LOOK[0].pal, palTo = LOOK[0].pal, palT0 = 0, palNow = LOOK[0].pal;
-  let bgA = layerFor(0), bgB = bgA, envFrom = [1, 1], envTo = [1, 1], envNow = [1, 1];
+  let bgA = layerFor(0), bgB = bgA, envFrom = [1, 1, 0], envTo = [1, 1, 0], envNow = [1, 1, 0];
   let textAt = -1, textIdx = -1;
   let scrimFrom = 0, scrimTo = 0;
   let introT0 = 0;
@@ -792,7 +902,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     fitFrom = leaving ? fitNow.slice() : f.v.slice(); fitTo = f.v; fitT0 = tc;
     if (smooth((tc - palT0) / 1.9) > 0.5) bgA = bgB;
     bgB = layerFor(to);
-    envFrom = envNow.slice(); envTo = [bgB.refl, bgB.night];
+    envFrom = envNow.slice(); envTo = [bgB.refl, bgB.night, bgB.shadow];
     palFrom = palNow; palTo = LOOK[to].pal; palT0 = tc;
     scrimFrom = scrimTo; scrimTo = scrimHeight(to);
     linesEl.classList.add('out');
@@ -938,9 +1048,10 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   }
 
   // ---------------------------------------------------------------- rendering
-  function drawStandee(g, it, t, reflect) {
+  function drawStandee(g, it, t, pass) {
+    const reflect = pass > 0;
     gl.uniformMatrix4fv(PS.u.u_model, false, standeeModel(it, T));
-    gl.uniform1f(PS.u.u_reflect, reflect ? 1 : 0);
+    gl.uniform1f(PS.u.u_reflect, pass);
     gl.uniform1f(PS.u.u_mode, g.mode === 'in' ? 1 : g.mode === 'out' ? 0 : -1);
     gl.uniform1f(PS.u.u_t, t);
     gl.uniform1f(PS.u.u_d0, g.mode === 'in' ? g.d0 : 0);
@@ -995,7 +1106,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     T += dt; tc += dt * speed;
 
     // perf adaptation (once)
-    if (T > 2.5 && frameTimes.length < 120) frameTimes.push(dt);
+    if (!FIXED && T > 2.5 && frameTimes.length < 120) frameTimes.push(dt);
     if (frameTimes.length === 120) {
       frameTimes.push(0);
       const avg = frameTimes.slice(0, 120).reduce((a, b) => a + b, 0) / 120;
@@ -1017,7 +1128,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     const pk = smooth((tc - palT0) / 1.9);
     palNow = palFrom.map((c, k) => c.map((v, j) => lerp(v, palTo[k][j], pk)));
     envNow = envFrom.map((v, k) => lerp(v, envTo[k], pk));
-    const reflA = envNow[0], night = envNow[1];
+    const reflA = envNow[0], night = envNow[1], shadowA = envNow[2];
     const sk = smooth((tc - palT0) / 0.9);
     scrimEl.style.height = lerp(scrimFrom, scrimTo, sk) + 'px';
 
@@ -1078,12 +1189,15 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     bgl.uniform3fv(PB.u.u_moon, moonDir);
     bgl.uniform1f(PB.u.u_flash, flash * 0.22); bgl.uniform3fv(PB.u.u_flashCol, flashCol); bgl.uniform3fv(PB.u.u_flashDir, flashDir);
     bgl.uniform2f(PB.u.u_res, bgCanvas.width, bgCanvas.height); bgl.uniform1f(PB.u.u_asp, L.W / L.H);
-    bgl.uniform2f(PB.u.u_par, -cam.yaw * 0.28, -cam.pitch * 0.28);
+    bgl.uniform2f(PB.u.u_par, -cam.yaw * 0.95, -cam.pitch * 0.95);
     bgl.uniform1f(PB.u.u_k, pk); bgl.uniform1f(PB.u.u_procA, bgA.proc); bgl.uniform1f(PB.u.u_procB, bgB.proc);
-    bgl.uniform4fv(PB.u.u_fxA, bgA.fx); bgl.uniform4fv(PB.u.u_fxB, bgB.fx); bgl.uniform2fv(PB.u.u_rayA, bgA.ray); bgl.uniform2fv(PB.u.u_rayB, bgB.ray);
+    bgl.uniform4fv(PB.u.u_fxA, bgA.fx); bgl.uniform4fv(PB.u.u_fxB, bgB.fx);
+    bgl.uniform4fv(PB.u.u_ppA, bgA.pp); bgl.uniform4fv(PB.u.u_ppB, bgB.pp);
+    bgl.uniform4fv(PB.u.u_l1A, bgA.l1); bgl.uniform4fv(PB.u.u_l1B, bgB.l1);
+    bgl.uniform4fv(PB.u.u_l2A, bgA.l2); bgl.uniform4fv(PB.u.u_l2B, bgB.l2);
     bgl.uniform3fv(PB.u.u_edge, palNow[4].map((v, k) => lerp(v, [1, 0.8, 0.45][k], 0.6)));
-    bgl.activeTexture(bgl.TEXTURE0); bgl.bindTexture(bgl.TEXTURE_2D, bgA.tex || dummyTex); bgl.uniform1i(PB.u.u_texA, 0);
-    bgl.activeTexture(bgl.TEXTURE1); bgl.bindTexture(bgl.TEXTURE_2D, bgB.tex || dummyTex); bgl.uniform1i(PB.u.u_texB, 1);
+    const units = [[bgA.tex, PB.u.u_texA], [bgB.tex, PB.u.u_texB], [bgA.aux, PB.u.u_auxA], [bgB.aux, PB.u.u_auxB]];
+    units.forEach(([t, loc], k) => { bgl.activeTexture(bgl.TEXTURE0 + k); bgl.bindTexture(bgl.TEXTURE_2D, t || dummyTex); bgl.uniform1i(loc, k); });
     bgl.activeTexture(bgl.TEXTURE0);
     bgl.drawArrays(bgl.TRIANGLE_STRIP, 0, 4);
 
@@ -1116,14 +1230,19 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     gl.disableVertexAttribArray(PMOON.a.a_i);
     }
 
-    // motes (far)
-    gl.useProgram(PM.p);
-    gl.bindBuffer(gl.ARRAY_BUFFER, moBuf);
-    gl.enableVertexAttribArray(PM.a.a_rnd); gl.vertexAttribPointer(PM.a.a_rnd, 4, gl.FLOAT, false, 0, 0);
-    gl.uniformMatrix4fv(PM.u.u_vp, false, VP); gl.uniform1f(PM.u.u_ps, psScale); gl.uniform1f(PM.u.u_time, T);
-    gl.uniform3fv(PM.u.u_gold, palNow[4].map((v, k) => lerp(v, gold[k], 0.5)));
-    gl.drawArrays(gl.POINTS, 0, MOTES);
-    gl.disableVertexAttribArray(PM.a.a_rnd);
+    // motes / fireflies / rain behind the standees
+    const drawMotes = (z0, z1) => {
+      gl.useProgram(PM.p);
+      gl.bindBuffer(gl.ARRAY_BUFFER, moBuf);
+      gl.enableVertexAttribArray(PM.a.a_rnd); gl.vertexAttribPointer(PM.a.a_rnd, 4, gl.FLOAT, false, 0, 0);
+      gl.uniformMatrix4fv(PM.u.u_vp, false, VP); gl.uniform1f(PM.u.u_ps, psScale); gl.uniform1f(PM.u.u_time, T);
+      gl.uniform3fv(PM.u.u_gold, palNow[4].map((v, k) => lerp(v, gold[k], 0.5)));
+      gl.uniform2f(PM.u.u_zr, z0, z1);
+      if (pk < 0.999) { gl.uniform1f(PM.u.u_style, bgA.mote); gl.uniform1f(PM.u.u_amt, 1 - pk); gl.drawArrays(gl.POINTS, 0, MOTES); }
+      gl.uniform1f(PM.u.u_style, bgB.mote); gl.uniform1f(PM.u.u_amt, pk < 0.999 ? pk : 1); gl.drawArrays(gl.POINTS, 0, MOTES);
+      gl.disableVertexAttribArray(PM.a.a_rnd);
+    };
+    drawMotes(-99, 0.3);
 
     // far sparks (fireworks behind the scene)
     frameNo++;
@@ -1135,14 +1254,16 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     gl.bindBuffer(gl.ARRAY_BUFFER, stQuad);
     gl.enableVertexAttribArray(PS.a.a_pos); gl.vertexAttribPointer(PS.a.a_pos, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(PS.u.u_vp, false, VP);
-    gl.uniform1f(PS.u.u_pad, 0.06); gl.uniform1f(PS.u.u_time, T); gl.uniform1f(PS.u.u_reflA, reflA);
+    gl.uniform1f(PS.u.u_pad, 0.06); gl.uniform1f(PS.u.u_time, T);
     gl.uniform3fv(PS.u.u_gold, palNow[4].map((v, k) => lerp(v, gold[k], 0.6)));
     gl.activeTexture(gl.TEXTURE0); gl.uniform1i(PS.u.u_tex, 0);
     const drawList = [];
     for (const g of groups) for (const it of g.items) drawList.push([g, it]);
     drawList.sort((a, b) => a[1].z - b[1].z);
-    for (const [g, it] of drawList) drawStandee(g, it, tc - g.t0, true);
-    for (const [g, it] of drawList) drawStandee(g, it, tc - g.t0, false);
+    if (shadowA > 0.01) { gl.uniform1f(PS.u.u_amt, shadowA); for (const [g, it] of drawList) drawStandee(g, it, tc - g.t0, 2); }
+    if (reflA > 0.01) { gl.uniform1f(PS.u.u_amt, reflA); for (const [g, it] of drawList) drawStandee(g, it, tc - g.t0, 1); }
+    gl.uniform1f(PS.u.u_amt, 1);
+    for (const [g, it] of drawList) drawStandee(g, it, tc - g.t0, 0);
     gl.disableVertexAttribArray(PS.a.a_pos);
 
     // stardust
@@ -1159,6 +1280,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     }
 
     drawSparks(-1.2, 99, psScale);
+    drawMotes(0.3, 99);
 
     requestAnimationFrame(frame);
   }
