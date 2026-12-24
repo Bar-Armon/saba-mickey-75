@@ -1,4 +1,7 @@
 /* Saba Mickey 75 — "Stardust Lake"
+ * v3: every scene gets its own painted backdrop (soft-focus, parallax, Ken Burns,
+ * light rays / water shimmer / rain), burned in with a glowing edge; the cover and
+ * finale keep the ray-traced night sky + mirror lake.
  * Raw WebGL: ray-traced night sky + mirror lake (bg canvas), floating die-cut
  * illustrations that dissolve into / assemble from GPU stardust (fx canvas),
  * a synthesized music-box, and icon-only navigation. Only greeting text is shown.
@@ -35,6 +38,20 @@
     { pal: ['#070913', '#2a2e42', '#4a5272', '#b4363a', '#ffb8a4'], front: 0 },
     { pal: ['#11030b', '#4a0e26', '#9a1a40', '#e4a632', '#ffd484'], front: 0 }
   ].map((l) => ({ pal: l.pal.map(hex), front: l.front || 0 }));
+  // painted backdrops (null = ray-traced night lake). fx: [waterShimmer, lightRays, rain, waterTopV]; ray: light source in image uv (v up)
+  const BGS = [null,
+    { bg: 'walk', fx: [0, 1.0, 0, 0], ray: [0.57, 0.51] },
+    { bg: 'bike', fx: [0, 0.55, 0, 0], ray: [0.5, 0.58] },
+    { bg: 'pool', fx: [1, 0.25, 0, 0.38], ray: [0.52, 0.55] },
+    { bg: 'phone', fx: [0, 0.45, 0, 0], ray: [0.63, 0.58] },
+    { bg: 'choco', fx: [0, 0.5, 0, 0], ray: [0.41, 0.74] },
+    { bg: 'conf', fx: [0, 0.6, 0, 0], ray: [0.53, 0.62] },
+    { bg: 'tech', fx: [0, 0.5, 0, 0], ray: [0.47, 0.54] },
+    { bg: 'watches', fx: [0, 0.55, 0, 0], ray: [0.78, 0.53] },
+    { bg: 'gallery', fx: [0, 0.35, 0, 0], ray: [0.68, 0.55] },
+    { bg: 'london', fx: [1, 0.3, 1, 0.34], ray: [0.59, 0.67] },
+    null];
+  LOOK.forEach((l, i) => { const b = BGS[i]; l.bg = b ? b.bg : null; l.fx = b ? b.fx : [0, 0, 0, 0]; l.ray = b ? b.ray : [0.5, 0.5]; });
 
   // ---------------------------------------------------------------- DOM
   const bgCanvas = $('bg'), fxCanvas = $('fx'), linesEl = $('lines'), storyEl = $('story');
@@ -274,6 +291,7 @@ void main(){ v_far = u_invVP * vec4(a_pos, 1.0, 1.0); gl_Position = vec4(a_pos, 
 varying vec4 v_far;
 uniform vec3 u_cam; uniform float u_time; uniform float u_pxr;
 uniform vec3 u_top, u_hor, u_n1, u_n2, u_glow, u_moon; uniform float u_flash; uniform vec3 u_flashCol; uniform vec3 u_flashDir;
+uniform sampler2D u_texA, u_texB; uniform float u_procA, u_procB, u_k, u_asp; uniform vec2 u_res, u_par, u_rayA, u_rayB; uniform vec4 u_fxA, u_fxB; uniform vec3 u_edge;
 float fbm(vec2 p){ float s = 0.0, a = 0.5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6); for (int i = 0; i < 4; i++){ s += a*vn(p); p = m*p; a *= 0.5; } return s; }
 vec3 sky(vec3 d, float starAmt){
   float el = d.y; float az = atan(d.x, -d.z);
@@ -316,8 +334,7 @@ vec3 sky(vec3 d, float starAmt){
   return col;
 }
 float wave(vec2 p){ return vn(p*vec2(1.6, 4.2) + vec2(u_time*0.13, u_time*0.31)) + 0.55*vn(p*vec2(4.5, 10.0) - vec2(u_time*0.21, u_time*0.47)); }
-void main(){
-  vec3 dir = normalize(v_far.xyz / v_far.w - u_cam);
+vec3 lake(vec3 dir){
   vec3 col;
   if (dir.y > 0.0){
     col = sky(dir, 0.0);
@@ -339,25 +356,74 @@ void main(){
     col += u_glow * pool * (0.07 + 0.03*sin(u_time*0.7));
     col = mix(col, u_hor*0.9, smoothstep(14.0, 60.0, t)*0.85);
   }
+  return col;
+}
+// painted storybook backdrop: cover-fit, parallax + slow Ken Burns drift, soft focus, bloom, grade, effects
+vec3 painted(sampler2D tex, vec2 su, vec4 fx, vec2 rayP, float seed){
+  vec2 s = u_asp < 1.0 ? vec2(u_asp, 1.0) : vec2(1.0, 1.0 / u_asp);
+  float zoom = 1.13 + 0.025*sin(u_time*0.05 + seed);
+  vec2 drift = vec2(sin(u_time*0.041 + seed), cos(u_time*0.033 + seed*1.7)) * 0.011;
+  vec2 uv = 0.5 + (su - 0.5) * s / zoom + u_par + drift;
+  float wm = fx.x * smoothstep(fx.w, fx.w - 0.05, uv.y);
+  uv.x += wm * (sin(uv.y*170.0 + u_time*1.7)*0.0022 + sin(uv.y*60.0 - u_time*1.1)*0.0028);
+  uv.y += wm * sin(uv.x*80.0 + u_time*1.2)*0.0012;
+  vec3 c = texture2D(tex, uv, 0.2).rgb * 0.36;
+  for (int i = 0; i < 8; i++){ float a = float(i)*0.785398 + 0.39; c += texture2D(tex, uv + vec2(cos(a), sin(a))*0.0028, 0.7).rgb * 0.08; }
+  vec3 bl = texture2D(tex, uv, 5.5).rgb;
+  c += bl*bl*0.14;
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(l), c, 0.92) * 0.7;
+  c += wm * vec3(1.0, 0.9, 0.7) * 0.10 * pow(vn(vec2(uv.x*40.0, uv.y*160.0 - u_time*0.6)), 6.0) * 3.0;
+  if (fx.y > 0.0){
+    vec2 d = (uv - rayP) * vec2(1.0, 1.0); float rr = length(d); float an = atan(d.y, d.x);
+    float shafts = 0.45 + 0.55*vn(vec2(an*9.0, u_time*0.12 + seed)) * vn(vec2(an*23.0 - u_time*0.05, 3.0));
+    c += mix(u_glow, vec3(1.0, 0.88, 0.66), 0.55) * fx.y * (exp(-rr*3.4)*shafts*0.2 + exp(-rr*14.0)*0.1*(0.85 + 0.15*sin(u_time*1.3 + seed)));
+  }
+  if (fx.z > 0.0){
+    vec2 q = vec2(su.x*u_asp*70.0 + su.y*5.0, su.y*4.0 + u_time*3.6);
+    float cl = floor(q.x), off = h21(vec2(cl, 3.0))*7.0;
+    float y = fract(q.y + off);
+    float on = step(0.72, h21(vec2(cl, floor(q.y + off))));
+    float wdt = 1.0 - smoothstep(0.0, 0.16, abs(fract(q.x) - 0.5));
+    c += vec3(0.75, 0.82, 0.95) * on * wdt * smoothstep(0.0, 0.6, y) * smoothstep(1.0, 0.75, y) * 0.10 * fx.z;
+  }
+  vec2 vd = (su - 0.5) * vec2(1.0, 1.15);
+  c *= 1.0 - 0.55*smoothstep(0.25, 0.85, length(vd));
+  return c;
+}
+void main(){
+  vec3 dir = normalize(v_far.xyz / v_far.w - u_cam);
+  vec2 su = gl_FragCoord.xy / u_res;
+  vec3 cb = u_procB > 0.5 ? lake(dir) : painted(u_texB, su, u_fxB, u_rayB, 2.3);
+  vec3 col = cb;
+  if (u_k < 0.999){
+    vec3 ca = u_procA > 0.5 ? (u_procB > 0.5 ? cb : lake(dir)) : painted(u_texA, su, u_fxA, u_rayA, 5.1);
+    float m = maskOut(su);
+    float thr = mix(-0.14, 1.14, u_k);
+    float bm = 1.0 - smoothstep(thr - 0.035, thr + 0.035, m);
+    col = mix(ca, cb, bm);
+    float same = u_procA * u_procB;
+    col += u_edge * (exp(-pow((m - thr)/0.03, 2.0))*1.3 + exp(-pow((m - thr)/0.11, 2.0))*0.25) * (1.0 - same);
+  }
   col += u_flashCol * u_flash * (0.25 + 0.75*pow(max(dot(dir, u_flashDir), 0.0), 6.0));
   col += (h21(gl_FragCoord.xy + fract(u_time*7.0)*100.0) - 0.5) / 160.0;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
   // ---------- standee (die-cut illustration) with dissolve + rim glow
-  const ST_VS = `attribute vec2 a_pos; uniform mat4 u_vp, u_model; uniform float u_pad, u_reflect; varying vec2 v_uv;
+  const ST_VS = `attribute vec2 a_pos; uniform mat4 u_vp, u_model; uniform float u_pad, u_reflect, u_reflA; varying vec2 v_uv; varying float v_ra;
 void main(){ vec2 uv = mix(vec2(-u_pad), vec2(1.0 + u_pad), a_pos);
   vec4 w = u_model * vec4(uv.x - 0.5, 1.0 - uv.y, 0.0, 1.0);
-  if (u_reflect > 0.5) w.y = -w.y;
-  v_uv = uv; gl_Position = u_vp * w; }`;
+  if (u_reflect > 0.5){ float base = u_model[3].y; float ys = base - (w.y - base)*0.09 - 0.004; w.y = mix(ys, -w.y, u_reflA); }
+  v_uv = uv; v_ra = u_reflA; gl_Position = u_vp * w; }`;
   const ST_FS = PREC(gl) + NOISE + `
-varying vec2 v_uv;
+varying vec2 v_uv; varying float v_ra;
 uniform sampler2D u_tex; uniform float u_t, u_mode, u_d0, u_spread, u_travel, u_time, u_reflect, u_glow, u_phase, u_asp;
 uniform vec3 u_gold;
 float A(vec2 uv){ vec2 b = step(vec2(0.0), uv) * step(uv, vec2(1.0)); return texture2D(u_tex, uv, 1.5).a * b.x * b.y; }
 void main(){
   vec2 uv = v_uv;
-  if (u_reflect > 0.5){ uv.x += sin(uv.y*58.0 - u_time*2.3)*0.0035 + sin(uv.y*21.0 + u_time*1.4)*0.0045; }
+  if (u_reflect > 0.5){ uv.x += (sin(uv.y*58.0 - u_time*2.3)*0.0035 + sin(uv.y*21.0 + u_time*1.4)*0.0045) * v_ra; }
   vec2 b = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   vec4 c = texture2D(u_tex, uv) * b.x * b.y;
   vec2 cu = clamp(uv, 0.0, 1.0);
@@ -384,14 +450,18 @@ void main(){
   col += c.a * u_gold * band * 1.5;
   float ga = u_glow * (0.62 + 0.38*sin(u_time*1.2 + u_phase*6.28));
   vec4 o = vec4(col*vis, c.a*vis) + vec4(u_gold * outer * ga * max(vis, band), 0.0);
-  if (u_reflect > 0.5){ float f = pow(clamp(uv.y, 0.0, 1.0), 2.6) * 0.40; o *= f; o.rgb *= vec3(0.72, 0.84, 1.0); }
+  if (u_reflect > 0.5){
+    float f = pow(clamp(uv.y, 0.0, 1.0), 2.6) * 0.40; vec4 rf = o * f; rf.rgb *= vec3(0.72, 0.84, 1.0);
+    float sa = clamp(0.45*c.a + 0.9*g, 0.0, 1.0) * vis * pow(clamp(uv.y, 0.0, 1.0), 3.0) * 0.55;
+    o = mix(vec4(0.0, 0.0, 0.0, sa), rf, v_ra);
+  }
   gl_FragColor = o;
 }`;
 
   // ---------- stardust particles (one per sampled pixel)
   const PT_VS = NOISE + `
 attribute vec2 a_uv; attribute vec3 a_col; attribute vec4 a_rnd;
-uniform mat4 u_vp, u_model; uniform float u_t, u_mode, u_d0, u_spread, u_travel, u_time, u_ps, u_size, u_reflect, u_alpha;
+uniform mat4 u_vp, u_model; uniform float u_t, u_mode, u_d0, u_spread, u_travel, u_time, u_ps, u_size, u_reflect, u_alpha, u_reflA;
 uniform vec3 u_vortex, u_gold;
 varying vec3 v_col; varying float v_a;
 void main(){
@@ -427,7 +497,7 @@ void main(){
     col = mix(a_col*1.15, mix(u_gold, a_col, 0.3)*1.6, smoothstep(0.0, 0.35, p));
     sz = u_size * mix(1.0, 0.5*tw, smoothstep(0.0, 0.45, p));
   }
-  if (u_reflect > 0.5){ pos.y = -pos.y; a *= 0.22; }
+  if (u_reflect > 0.5){ pos.y = -pos.y; a *= 0.22 * u_reflA; }
   vec4 cp = u_vp * vec4(pos, 1.0);
   gl_Position = cp;
   gl_PointSize = clamp(sz * u_ps / cp.w, 1.0, 40.0);
@@ -436,9 +506,9 @@ void main(){
   const PT_FS = 'precision mediump float;\nvarying vec3 v_col; varying float v_a;\nvoid main(){ vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d)*4.0; if (r2 > 1.0) discard; float f = exp(-r2*3.2); gl_FragColor = vec4(v_col * v_a * f, 0.0); }';
 
   // ---------- generic sparks (fireworks, touch magic) + ambient motes
-  const SP_VS = `attribute vec3 a_pos; attribute vec4 a_col; attribute float a_size; uniform mat4 u_vp; uniform float u_ps, u_reflect; uniform vec2 u_zr;
+  const SP_VS = `attribute vec3 a_pos; attribute vec4 a_col; attribute float a_size; uniform mat4 u_vp; uniform float u_ps, u_reflect, u_reflA; uniform vec2 u_zr;
 varying vec4 v_col;
-void main(){ vec3 p = a_pos; float k = 1.0; if (u_reflect > 0.5){ p.y = -p.y; k = 0.25; }
+void main(){ vec3 p = a_pos; float k = 1.0; if (u_reflect > 0.5){ p.y = -p.y; k = 0.25 * u_reflA; }
   vec4 cp = u_vp * vec4(p, 1.0); gl_Position = cp;
   if (a_pos.z < u_zr.x || a_pos.z >= u_zr.y) gl_Position = vec4(3.0, 3.0, 3.0, 1.0); gl_PointSize = clamp(a_size * u_ps / cp.w, 1.0, 64.0); v_col = a_col * k; }`;
   const SP_FS = 'precision mediump float;\nvarying vec4 v_col;\nvoid main(){ vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d)*4.0; if (r2 > 1.0) discard; float f = exp(-r2*4.0) + 0.5*exp(-r2*40.0); gl_FragColor = vec4(v_col.rgb * v_col.a * f, 0.0); }';
@@ -456,7 +526,7 @@ void main(){
   v_col = vec4(mix(u_gold, vec3(1.0, 0.95, 0.85), a_rnd.z*0.5), (0.25 + 0.55*tw) * edge * mix(1.0, 0.22, near));
 }`;
 
-  const STAR_VS = `attribute vec4 a_s; uniform mat4 u_vp; uniform vec3 u_eye; uniform float u_time, u_dpr; varying vec4 v_col; varying float v_flare;
+  const STAR_VS = `attribute vec4 a_s; uniform mat4 u_vp; uniform vec3 u_eye; uniform float u_time, u_dpr, u_night; varying vec4 v_col; varying float v_flare;
 void main(){
   vec3 d = normalize(a_s.xyz);
   vec4 cp = u_vp * vec4(u_eye + d*90.0, 1.0); gl_Position = cp;
@@ -466,12 +536,12 @@ void main(){
   gl_PointSize = (1.1 + m*m*1.9 + big*9.0) * u_dpr;
   float hz = smoothstep(0.0, 0.1, d.y);
   vec3 c = mix(vec3(0.72, 0.82, 1.0), vec3(1.0, 0.88, 0.72), fract(m*37.0));
-  v_col = vec4(c, (0.28 + 0.72*m) * tw * hz);
+  v_col = vec4(c, (0.28 + 0.72*m) * tw * hz * u_night);
   v_flare = big;
 }`;
   const STAR_FS = 'precision mediump float;\nvarying vec4 v_col; varying float v_flare;\nvoid main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d)*2.0; float f; if (v_flare > 0.5){ f = exp(-r*r*40.0)*1.6 + 0.12*exp(-r*r*5.0) + 0.55*(exp(-abs(d.x)*60.0)*exp(-abs(d.y)*5.5) + exp(-abs(d.y)*60.0)*exp(-abs(d.x)*5.5)); } else { f = smoothstep(1.0, 0.15, r); } gl_FragColor = vec4(v_col.rgb * v_col.a * f, 0.0); }';
-  const MOON_VS = `attribute float a_i; uniform mat4 u_vp; uniform vec3 u_eye, u_dir; uniform float u_size; void main(){ vec4 cp = u_vp * vec4(u_eye + u_dir*90.0, 1.0); gl_Position = cp; gl_PointSize = u_size; }`;
-  const MOON_FS = PREC(gl) + NOISE + `uniform vec3 u_glow; uniform float u_time;
+  const MOON_VS = `attribute float a_i; uniform mat4 u_vp; uniform vec3 u_eye, u_dir; uniform float u_size, u_night; varying float v_n; void main(){ v_n = u_night; vec4 cp = u_vp * vec4(u_eye + u_dir*90.0, 1.0); gl_Position = cp; gl_PointSize = u_size; }`;
+  const MOON_FS = PREC(gl) + NOISE + `uniform vec3 u_glow; uniform float u_time; varying float v_n;
 void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   float disc = smoothstep(0.62, 0.58, r);
   vec2 q = d / 0.6;
@@ -481,7 +551,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   vec3 c = vec3(1.0, 0.975, 0.92) * lim * mare * 1.25;
   float halo = exp(-max(r - 0.6, 0.0)*7.0) * (1.0 - disc) * 0.35;
   vec3 col = c*disc + u_glow*halo;
-  gl_FragColor = vec4(col, disc); }`;
+  gl_FragColor = vec4(col, disc) * v_n; }`;
   let PB, PS, PP, PK, PM, PSTAR, PMOON;
   try {
     PB = prog(bgl, BG_VS, BG_FS);
@@ -504,6 +574,46 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   const DPR = Math.min(window.devicePixelRatio || 1, 2);
   const lowEnd = (navigator.hardwareConcurrency || 4) <= 4 || (navigator.deviceMemory && navigator.deviceMemory <= 3);
   const Q = { fx: DPR, bg: Math.min(DPR, 2) * (lowEnd ? 0.42 : 0.55), grid: lowEnd ? 120 : 160, tex: 1024 };
+
+  const BGT = {};
+  const dummyTex = (() => {
+    const t = bgl.createTexture(); bgl.bindTexture(bgl.TEXTURE_2D, t);
+    bgl.texImage2D(bgl.TEXTURE_2D, 0, bgl.RGBA, 1, 1, 0, bgl.RGBA, bgl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    return t;
+  })();
+  function loadBg(i) {
+    const key = LOOK[i].bg;
+    if (!key) return Promise.resolve(null);
+    if (BGT[key]) return BGT[key].p;
+    const rec = { tex: null };
+    rec.p = new Promise((res) => {
+      const im = new Image(); im.decoding = 'async';
+      im.onload = () => {
+        try {
+          const t = bgl.createTexture(); bgl.bindTexture(bgl.TEXTURE_2D, t);
+          bgl.pixelStorei(bgl.UNPACK_FLIP_Y_WEBGL, true);
+          bgl.texImage2D(bgl.TEXTURE_2D, 0, bgl.RGBA, bgl.RGBA, bgl.UNSIGNED_BYTE, im);
+          bgl.pixelStorei(bgl.UNPACK_FLIP_Y_WEBGL, false);
+          bgl.generateMipmap(bgl.TEXTURE_2D);
+          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_MIN_FILTER, bgl.LINEAR_MIPMAP_LINEAR);
+          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_MAG_FILTER, bgl.LINEAR);
+          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_WRAP_S, bgl.CLAMP_TO_EDGE);
+          bgl.texParameteri(bgl.TEXTURE_2D, bgl.TEXTURE_WRAP_T, bgl.CLAMP_TO_EDGE);
+          rec.tex = t;
+        } catch (e) { rec.tex = null; }
+        res(rec);
+      };
+      im.onerror = () => res(rec);
+      im.src = 'bg/' + key + '.webp';
+    });
+    BGT[key] = rec;
+    return rec.p;
+  }
+  function layerFor(i) {
+    const l = LOOK[i], r = l.bg && BGT[l.bg];
+    if (r && r.tex) return { proc: 0, tex: r.tex, fx: l.fx, ray: l.ray, refl: 0, night: 0 };
+    return { proc: 1, tex: null, fx: [0, 0, 0, 0], ray: [0.5, 0.5], refl: 1, night: 1 };
+  }
 
   function texFor(rec) {
     const c = document.createElement('canvas'); c.width = c.height = Q.tex;
@@ -617,6 +727,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   let tc = 0, T = 0, last = 0;
   let fitFrom = null, fitTo = null, fitT0 = 0, fitNow = [1, 0, 0, 0.12];
   let palFrom = LOOK[0].pal, palTo = LOOK[0].pal, palT0 = 0, palNow = LOOK[0].pal;
+  let bgA = layerFor(0), bgB = bgA, envFrom = [1, 1], envTo = [1, 1], envNow = [1, 1];
   let textAt = -1, textIdx = -1;
   let scrimFrom = 0, scrimTo = 0;
   let introT0 = 0;
@@ -666,7 +777,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     if (to < 0 || to >= N) return;
     if (busy || loading) { pending = to; if (busy) speed = 3.2; return; }
     loading = true;
-    await loadSpread(to);
+    await Promise.all([loadSpread(to), loadBg(to)]);
     loading = false;
     busy = true;
     startTransition(to);
@@ -679,6 +790,9 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     g.t0 = tc; g.d0 = leaving ? TIM.inD0 : TIM.introD0;
     active = g;
     fitFrom = leaving ? fitNow.slice() : f.v.slice(); fitTo = f.v; fitT0 = tc;
+    if (smooth((tc - palT0) / 1.9) > 0.5) bgA = bgB;
+    bgB = layerFor(to);
+    envFrom = envNow.slice(); envTo = [bgB.refl, bgB.night];
     palFrom = palNow; palTo = LOOK[to].pal; palT0 = tc;
     scrimFrom = scrimTo; scrimTo = scrimHeight(to);
     linesEl.classList.add('out');
@@ -856,6 +970,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
   }
 
   let sparksUploaded = -1;
+  let sparkRefl = 1;
   function drawSparks(z0, z1, psScale) {
     if (sp.n <= 0) return;
     gl.useProgram(PK.p);
@@ -867,7 +982,8 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     gl.vertexAttribPointer(PK.a.a_size, 1, gl.FLOAT, false, 32, 28);
     gl.uniformMatrix4fv(PK.u.u_vp, false, VP); gl.uniform1f(PK.u.u_ps, psScale);
     gl.uniform2f(PK.u.u_zr, z0, z1);
-    gl.uniform1f(PK.u.u_reflect, 1); gl.drawArrays(gl.POINTS, 0, sp.n);
+    gl.uniform1f(PK.u.u_reflA, sparkRefl);
+    if (sparkRefl > 0.01) { gl.uniform1f(PK.u.u_reflect, 1); gl.drawArrays(gl.POINTS, 0, sp.n); }
     gl.uniform1f(PK.u.u_reflect, 0); gl.drawArrays(gl.POINTS, 0, sp.n);
     gl.disableVertexAttribArray(PK.a.a_pos); gl.disableVertexAttribArray(PK.a.a_col); gl.disableVertexAttribArray(PK.a.a_size);
   }
@@ -900,6 +1016,8 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     if (fitFrom && fitTo) fitNow = fitFrom.map((v, k) => lerp(v, fitTo[k], fk));
     const pk = smooth((tc - palT0) / 1.9);
     palNow = palFrom.map((c, k) => c.map((v, j) => lerp(v, palTo[k][j], pk)));
+    envNow = envFrom.map((v, k) => lerp(v, envTo[k], pk));
+    const reflA = envNow[0], night = envNow[1];
     const sk = smooth((tc - palT0) / 0.9);
     scrimEl.style.height = lerp(scrimFrom, scrimTo, sk) + 'px';
 
@@ -959,6 +1077,14 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     bgl.uniform3fv(PB.u.u_n1, palNow[2]); bgl.uniform3fv(PB.u.u_n2, palNow[3]); bgl.uniform3fv(PB.u.u_glow, palNow[4]);
     bgl.uniform3fv(PB.u.u_moon, moonDir);
     bgl.uniform1f(PB.u.u_flash, flash * 0.22); bgl.uniform3fv(PB.u.u_flashCol, flashCol); bgl.uniform3fv(PB.u.u_flashDir, flashDir);
+    bgl.uniform2f(PB.u.u_res, bgCanvas.width, bgCanvas.height); bgl.uniform1f(PB.u.u_asp, L.W / L.H);
+    bgl.uniform2f(PB.u.u_par, -cam.yaw * 0.28, -cam.pitch * 0.28);
+    bgl.uniform1f(PB.u.u_k, pk); bgl.uniform1f(PB.u.u_procA, bgA.proc); bgl.uniform1f(PB.u.u_procB, bgB.proc);
+    bgl.uniform4fv(PB.u.u_fxA, bgA.fx); bgl.uniform4fv(PB.u.u_fxB, bgB.fx); bgl.uniform2fv(PB.u.u_rayA, bgA.ray); bgl.uniform2fv(PB.u.u_rayB, bgB.ray);
+    bgl.uniform3fv(PB.u.u_edge, palNow[4].map((v, k) => lerp(v, [1, 0.8, 0.45][k], 0.6)));
+    bgl.activeTexture(bgl.TEXTURE0); bgl.bindTexture(bgl.TEXTURE_2D, bgA.tex || dummyTex); bgl.uniform1i(PB.u.u_texA, 0);
+    bgl.activeTexture(bgl.TEXTURE1); bgl.bindTexture(bgl.TEXTURE_2D, bgB.tex || dummyTex); bgl.uniform1i(PB.u.u_texB, 1);
+    bgl.activeTexture(bgl.TEXTURE0);
     bgl.drawArrays(bgl.TRIANGLE_STRIP, 0, 4);
 
     // ---- fx pass
@@ -970,11 +1096,12 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     const groups = [leaving, active].filter(Boolean);
 
     // stars
+    if (night > 0.01) {
     gl.useProgram(PSTAR.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
     gl.enableVertexAttribArray(PSTAR.a.a_s); gl.vertexAttribPointer(PSTAR.a.a_s, 4, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(PSTAR.u.u_vp, false, VP); gl.uniform3fv(PSTAR.u.u_eye, eye);
-    gl.uniform1f(PSTAR.u.u_time, T); gl.uniform1f(PSTAR.u.u_dpr, Q.fx);
+    gl.uniform1f(PSTAR.u.u_time, T); gl.uniform1f(PSTAR.u.u_dpr, Q.fx); gl.uniform1f(PSTAR.u.u_night, night);
     gl.drawArrays(gl.POINTS, 0, STARS);
     gl.disableVertexAttribArray(PSTAR.a.a_s);
 
@@ -984,9 +1111,10 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     gl.enableVertexAttribArray(PMOON.a.a_i); gl.vertexAttribPointer(PMOON.a.a_i, 1, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(PMOON.u.u_vp, false, VP); gl.uniform3fv(PMOON.u.u_eye, eye); gl.uniform3fv(PMOON.u.u_dir, moonDir);
     gl.uniform1f(PMOON.u.u_size, Math.min(maxPt, (L.W > 760 ? 120 : 92) * Q.fx));
-    gl.uniform3fv(PMOON.u.u_glow, palNow[4]); gl.uniform1f(PMOON.u.u_time, T);
+    gl.uniform3fv(PMOON.u.u_glow, palNow[4]); gl.uniform1f(PMOON.u.u_time, T); gl.uniform1f(PMOON.u.u_night, night);
     gl.drawArrays(gl.POINTS, 0, 1);
     gl.disableVertexAttribArray(PMOON.a.a_i);
+    }
 
     // motes (far)
     gl.useProgram(PM.p);
@@ -999,6 +1127,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
 
     // far sparks (fireworks behind the scene)
     frameNo++;
+    sparkRefl = reflA;
     drawSparks(-99, -1.2, psScale);
 
     // standees: reflections, then bodies (far → near)
@@ -1006,7 +1135,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     gl.bindBuffer(gl.ARRAY_BUFFER, stQuad);
     gl.enableVertexAttribArray(PS.a.a_pos); gl.vertexAttribPointer(PS.a.a_pos, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(PS.u.u_vp, false, VP);
-    gl.uniform1f(PS.u.u_pad, 0.06); gl.uniform1f(PS.u.u_time, T);
+    gl.uniform1f(PS.u.u_pad, 0.06); gl.uniform1f(PS.u.u_time, T); gl.uniform1f(PS.u.u_reflA, reflA);
     gl.uniform3fv(PS.u.u_gold, palNow[4].map((v, k) => lerp(v, gold[k], 0.6)));
     gl.activeTexture(gl.TEXTURE0); gl.uniform1i(PS.u.u_tex, 0);
     const drawList = [];
@@ -1021,11 +1150,11 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     if (anyFlying) {
       gl.useProgram(PP.p);
       gl.uniformMatrix4fv(PP.u.u_vp, false, VP);
-      gl.uniform1f(PP.u.u_time, T); gl.uniform1f(PP.u.u_ps, psScale);
+      gl.uniform1f(PP.u.u_time, T); gl.uniform1f(PP.u.u_ps, psScale); gl.uniform1f(PP.u.u_reflA, reflA);
       gl.uniform3fv(PP.u.u_vortex, [0, 1.35, -1.7]);
       gl.uniform3fv(PP.u.u_gold, palNow[4].map((v, k) => lerp(v, gold[k], 0.55)));
       gl.enableVertexAttribArray(PP.a.a_uv); gl.enableVertexAttribArray(PP.a.a_col); gl.enableVertexAttribArray(PP.a.a_rnd);
-      for (const refl of [true, false]) for (const [g, it] of drawList) if (g.mode !== 'still') drawParticles(g, it, tc - g.t0, refl);
+      for (const refl of (reflA > 0.01 ? [true, false] : [false])) for (const [g, it] of drawList) if (g.mode !== 'still') drawParticles(g, it, tc - g.t0, refl);
       gl.disableVertexAttribArray(PP.a.a_uv); gl.disableVertexAttribArray(PP.a.a_col); gl.disableVertexAttribArray(PP.a.a_rnd);
     }
 
@@ -1158,7 +1287,7 @@ void main(){ vec2 d = (gl_PointCoord - 0.5)*2.0; float r = length(d);
     startTransition(0);
     setTimeout(() => navEl.classList.add('on'), 2600);
     // warm the rest in reading order
-    (async () => { for (let i = 1; i < N; i++) await loadSpread(i); })();
+    (async () => { for (let i = 1; i < N; i++) await Promise.all([loadSpread(i), loadBg(i)]); })();
   }
   fxCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); location.reload(); });
   requestAnimationFrame(frame);
